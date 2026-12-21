@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Su Ustası - Minik Su Kaşifleri</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap');
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:Fredoka,system-ui,sans-serif;color:#2b3f63;background:linear-gradient(var(--sky,#9fe0ff),var(--bg,#dff4e4) 70%) fixed}
+main{position:relative;max-width:540px;margin:auto;padding:14px}
+#decor{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+#decor i{position:absolute;font-style:normal;font-size:34px;opacity:.55;animation:float 7s ease-in-out infinite}
+@keyframes float{50%{transform:translate(14px,-22px) rotate(10deg)}}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:31px;margin:0;color:#fff;text-shadow:0 4px 0 #2b3f63,0 0 8px #2b3f6366}
+button{font:inherit;font-weight:700;border:3px solid #2b3f63;border-radius:18px;padding:10px;background:#fff;color:inherit;box-shadow:0 5px 0 #2b3f63;cursor:pointer;touch-action:manipulation}
+button:active{transform:translateY(4px);box-shadow:0 1px 0 #2b3f63}
+button:disabled{opacity:.55}
+#stars{display:inline-block;background:#ffe36e;border:3px solid #2b3f63;border-radius:20px;padding:5px 12px}
+#map{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0}
+#map button{font-size:12px;padding:6px 2px}
+#map b{display:block;font-size:28px}
+#map .on{background:#ffe36e;transform:translateY(-3px)}
+#info{text-align:center;background:#2b3f63;color:#fff;border-radius:20px;padding:6px;font-size:14px}
+canvas{width:100%;aspect-ratio:1;display:block;margin:10px 0 14px;border:4px solid #2b3f63;border-radius:26px;background:var(--board,#6cc070);box-shadow:0 8px 0 #2b3f63;padding:5px}
+.talk{display:flex;align-items:center;gap:12px}
+#mascot{font-size:52px;display:inline-block}
+#mascot.joy{animation:joy .6s 4}
+@keyframes joy{50%{transform:translateY(-12px) rotate(14deg)}}
+#msg{flex:1;background:#fff;border:3px solid #2b3f63;border-radius:22px 22px 22px 4px;padding:12px;text-align:center}
+.row button{flex:1;margin-top:14px}
+#new{background:#ff8fb1}#hint{background:#ffe36e}
+#quiz{position:fixed;inset:0;background:#2b3f63aa;display:none;place-items:center;padding:20px}
+#quiz>div{background:#fff;border:4px solid #2b3f63;border-radius:28px;padding:22px;text-align:center;width:100%;max-width:360px}
+#quiz h2{font-size:38px;margin:12px}
+#quiz button{background:#bfe8ff;margin:6px;min-width:76px;font-size:22px}
+@media(prefers-reduced-motion:reduce){#mascot.joy,#decor i{animation:none}}
+</style>
+</head>
+<body>
+<div id="decor"></div>
+<main>
+<header><h1>💧 Su Ustası</h1><span><b id="stars"></b> <button id="mute" aria-label="Sesi aç veya kapat">🔊</button></span></header>
+<nav id="map" aria-label="Dünya haritası"></nav>
+<div id="info"></div>
+<canvas id="cv" width="700" height="700" aria-label="Bulmaca tahtası"></canvas>
+<div class="talk"><span id="mascot">🐸</span><div id="msg" role="status"></div></div>
+<div class="row"><button id="hint">💡 İpucu</button><button id="reset">↩️ Baştan</button><button id="new">✨ Yeni bulmaca</button></div>
+</main>
+<div id="quiz"><div></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),g=cv.getContext('2d');
+const DR=[-1,0,1,0],DC=[0,1,0,-1];
+// Dünyalar: açılış seviyesi, boyut, çiçek, vana, yasak hedef sayısı
+const W=[
+{n:'Bahçe',i:'🌻',at:1,size:5,f:1,v:0,c:0,flower:'🌷',bad:'🌵',pet:'🐸',bg:'#dff4e4'},
+{n:'Orman',i:'🌲',at:4,size:6,f:2,v:1,c:0,flower:'🌼',bad:'🍄',pet:'🦊',bg:'#cfe8c9'},
+{n:'Bulut adası',i:'☁️',at:7,size:6,f:3,v:2,c:1,flower:'🌸',bad:'⚡',pet:'🐦',bg:'#dcecff'},
+{n:'Deniz altı',i:'🐚',at:10,size:7,f:4,v:2,c:1,flower:'🪷',bad:'🦀',pet:'🐙',bg:'#c5e9ee'}];
+let S={level:1,stars:0,world:0,mute:false};
+try{Object.assign(S,JSON.parse(localStorage.getItem('suustasi2')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('suustasi2',JSON.stringify(S))}catch(e){}};
+let N,P,moves,done,hintAt=-1,last=0;
+const rnd=n=>Math.random()*n|0;
+const rot=(m,k=1)=>{while(k--)m=((m<<1)|(m>>3))&15;return m};
+const near=(i,d)=>{const r=(i/N|0)+DR[d],c=i%N+DC[d];return r<0||c<0||r>=N||c>=N?-1:r*N+c};
+
+// Ses: dosyasız, Web Audio ile
+let ac;
+function tone(freq,dur=.15,delay=0,type='sine',vol=.12){
+ if(S.mute||!ac)return;
+ const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime+delay;
+ o.type=type;o.frequency.setValueAtTime(freq,t);o.frequency.exponentialRampToValueAtTime(freq*1.3,t+dur);
+ a.gain.setValueAtTime(vol,t);a.gain.exponentialRampToValueAtTime(.001,t+dur);
+ o.connect(a).connect(ac.destination);o.start(t);o.stop(t+dur);
+}
+const splash=()=>tone(250+rnd(350),.09,0,'sine',.05);
+const bloom=()=>[523,659,784,1047].forEach((f,i)=>tone(f,.25,i*.1,'triangle'));
+document.addEventListener('pointerdown',()=>{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()});
+
+// Rastgele ağaç: kavşaklar T ve dörtlü dağıtıcı olur
+function build(w){
+ const m=Array(N*N).fill(0),par=Array(N*N).fill(-1),depth=Array(N*N).fill(0);
+ const src=rnd(N)*N,seen=new Set([src]),list=[src];
+ while(list.length){
+  const x=Math.random()<.7?list.length-1:rnd(list.length),i=list[x];
+  const opts=[0,1,2,3].filter(d=>near(i,d)>=0&&!seen.has(near(i,d)));
+  if(!opts.length){list.splice(x,1);continue}
+  const d=opts[rnd(opts.length)],j=near(i,d);
+  seen.add(j);list.push(j);par[j]=i;depth[j]=depth[i]+1;
+  m[i]|=1<<d;m[j]|=1<<(d+2)%4;
+ }
+ const leaves=m.map((v,i)=>i).filter(i=>i!==src&&[1,2,4,8].includes(m[i])&&depth[i]>2).sort(()=>Math.random()-.5);
+ if(leaves.length<w.f+w.c)return;
+ const flowers=leaves.slice(0,w.f),keep=new Set([src]);
+ flowers.forEach(i=>{for(;i!==src;i=par[i])keep.add(i)});
+ let bad=-1,badPath=[];
+ if(w.c)for(const l of leaves.slice(w.f)){
+  const p=[];let i=l;while(!keep.has(i)){p.push(i);i=par[i]}
+  if(p.length>1){bad=l;badPath=p;break}
+ }
+ if(w.c&&bad<0)return;
+ const tree=new Set([...keep,...badPath]);
+ const sol=m.map((v,i)=>{let o=0;for(let d=0;d<4;d++)if(v&1<<d&&tree.has(near(i,d)))o|=1<<d;return tree.has(i)?o:0});
+ const P={src,flowers,bad,tree,sol,cur:[],valve:new Map()};
+ const two=i=>i!==src&&[3,5,6,9,10,12].includes(sol[i]);
+ const vals=[...keep].filter(two).sort(()=>Math.random()-.5).slice(0,w.v);
+ vals.forEach(i=>P.valve.set(i,{open:false,want:true}));
+ if(bad>=0){const i=badPath.slice(1).find(two);if(i===undefined)return;P.valve.set(i,{open:true,want:false})}
+ return P;
+}
+const fixed=(p,i)=>i===p.src||i===p.bad||p.flowers.includes(i)||p.valve.has(i);
+
+// Aynı borularla kaç sızıntısız çözüm var? (en çok 3'e kadar sayar)
+function count(p){
+ const cells=[...p.tree].sort((a,b)=>a-b),a=[];let found=0,nodes=0;
+ (function go(k){
+  if(found>2||++nodes>20000)return;
+  if(k===cells.length){found++;return}
+  const i=cells[k],opts=new Set(fixed(p,i)?[p.sol[i]]:[0,1,2,3].map(n=>rot(p.sol[i],n)));
+  for(const o of opts){
+   let ok=true;
+   for(let d=0;d<4&&ok;d++){
+    const j=near(i,d),open=!!(o&1<<d);
+    if(j<0||!p.tree.has(j))ok=!open;
+    else if(j<i)ok=open===!!(a[j]&1<<(d+2)%4);
+   }
+   if(ok){a[i]=o;go(k+1)}
+  }
+ })(0);
+ return nodes>20000?3:found||3;
+}
+
+// Akıllı üretim: aday bulmacalardan tek çözümlü ve hedef hamleye yakın olanı seç
+function newPuzzle(){
+ const w=W[S.world];N=w.size;
+ const step=Math.max(0,S.level-w.at),target=Math.min(5+S.world*5+step,N*N-12);
+ let best,score=1e9,tries=0;
+ while(tries++<60||!best){
+  const p=build(w);if(!p)continue;
+  let par=p.valve.size;
+  p.cur=p.sol.map((v,i)=>{
+   if(fixed(p,i))return v;
+   if(!v)return rot([5,3,7][rnd(3)],rnd(4));
+   const c=rot(v,rnd(4));let k=0;while(rot(c,k)!==v)k++;par+=k;return c;
+  });
+  p.par=par;p.sols=count(p);
+  const s=Math.abs(par-target)+(p.sols-1)*8;
+  const wet=flood(p);
+  if(s<score&&!p.flowers.every(f=>wet.has(f))){best=p;score=s}
+ }
+ P=best;P.start={cur:[...P.cur],valve:[...P.valve.values()].map(v=>v.open)};
+ restart();
+}
+function restart(){
+ P.cur=[...P.start.cur];[...P.valve.values()].forEach((v,k)=>v.open=P.start.valve[k]);
+ P.fill=Array(N*N).fill(0);P.from=[];P.bloomed=new Set();
+ moves=0;done=false;hintAt=-1;$('quiz').style.display='none';
+ const w=W[S.world];
+ say(w.c?`${w.flower} çiçekleri sula, ${w.bad} kuru kalsın!`:`Boruları döndür, ${w.flower} çiçeklerini sula!`);
+ hud();
+}
+// Su nereye ulaşabilir? Değer: suyun geldiği hücre
+function flood(p){
+ const seen=new Map([[p.src,-1]]),q=[p.src];
+ for(const i of q){
+  if(p.valve.get(i)?.open===false)continue;
+  for(let d=0;d<4;d++){
+   const j=near(i,d);
+   if(j>=0&&!seen.has(j)&&p.cur[i]&1<<d&&p.cur[j]&1<<(d+2)%4){seen.set(j,i);q.push(j)}
+  }
+ }
+ return seen;
+}
+const say=t=>$('msg').textContent=t;
+function hud(){
+ const w=W[S.world];
+ $('stars').textContent='⭐ '+S.stars;
+ $('info').textContent=`Seviye ${S.level}  |  Hamle ${moves} / hedef ${P.par}`;
+ $('mascot').textContent=w.pet;$('mascot').className=done?'joy':'';
+ $('mute').textContent=S.mute?'🔇':'🔊';
+ const th=TH[S.world];
+ ['bg','sky','board'].forEach((k,n)=>document.body.style.setProperty('--'+k,[w.bg,th[0],th[1]][n]));
+ if($('decor').dataset.w!==String(S.world)){
+  $('decor').dataset.w=S.world;
+  $('decor').innerHTML=Array.from({length:12},(_,k)=>`<i style="left:${k%2?rnd(12):84+rnd(10)}%;top:${k*8+rnd(6)}%;animation-delay:-${rnd(7)}s">${th[5][k%3]}</i>`).join('');
+ }
+ $('map').innerHTML='';
+ W.forEach((x,k)=>{
+  const b=document.createElement('button'),lock=S.level<x.at;
+  b.innerHTML=`<b>${lock?'🔒':x.i}</b>${x.n}${lock?'<br>Sv. '+x.at:''}`;
+  b.disabled=lock;if(k===S.world)b.className='on';
+  b.onclick=()=>{S.world=k;save();newPuzzle()};
+  $('map').append(b);
+ });
+}
+
+cv.onclick=e=>{
+ if(done)return;
+ const b=cv.getBoundingClientRect(),c=Math.min(N-1,(e.clientX-b.left)/b.width*N|0),r=Math.min(N-1,(e.clientY-b.top)/b.height*N|0),i=r*N+c;
+ const v=P.valve.get(i);
+ if(v){v.open=!v.open;tone(v.open?440:220,.12,0,'square',.06)}
+ else if(!fixed(P,i)){P.cur[i]=rot(P.cur[i]);tone(330,.06)}
+ else return;
+ moves++;hintAt=-1;hud();
+};
+
+// gök, zemin, kare, boru, taç yaprak, süsler
+const TH=[
+['#8fdcff','#5fbf5a','#d9f6a8','#ffb13d','#ff6f91',['🦋','🌿','🐝']],
+['#a8e0c0','#3f8f5b','#c5e8a5','#e98a4e','#ffa62b',['🍃','🌳','🐿️']],
+['#7fbcff','#8fb4f5','#eef6ff','#b58cff','#ff82c3',['☁️','🎈','🌈']],
+['#48b8dd','#1f6f9f','#a9e5e6','#ff7f6e','#ffd23f',['🫧','🐠','🪸']]];
+cv.width=cv.height=1050;
+let sp=[];
+function draw(t){
+ requestAnimationFrame(draw);
+ const dt=Math.min(.05,(t-last)/1000);last=t;
+ const wet=flood(P),s=700/N,w=W[S.world],th=TH[S.world],INK='#2b3f63';
+ g.setTransform(1.5,0,0,1.5,0,0);g.clearRect(0,0,700,700);
+ for(const [i,f] of wet){
+  if(f>=0&&P.fill[f]<1)continue;
+  if(P.fill[i]===0){splash();P.from[i]=f}
+  P.fill[i]=Math.min(1,P.fill[i]+dt*5);
+ }
+ const circle=(x,y,r,color,stroke)=>{g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,7);g.fill();if(stroke){g.strokeStyle=INK;g.lineWidth=s*.035;g.stroke()}};
+ const box=(x,y,wd,h,r,color)=>{g.fillStyle=color;g.beginPath();g.roundRect(x,y,wd,h,r);g.fill()};
+ const face=(x,y,r,happy)=>{
+  circle(x-r*.4,y-r*.15,r*.14,INK);circle(x+r*.4,y-r*.15,r*.14,INK);
+  g.strokeStyle=INK;g.lineWidth=r*.13;g.beginPath();
+  happy?g.arc(x,y+r*.1,r*.4,.3,2.84):g.arc(x,y+r*.6,r*.3,3.6,5.8);g.stroke();
+ };
+ for(let i=0;i<N*N;i++){
+  if(!wet.has(i))P.fill[i]=0;
+  const x=(i%N+.5)*s,y=((i/N|0)+.5)*s,f=P.fill[i],v=P.valve.get(i);
+  box(x-s*.47,y-s*.47,s*.94,s*.94,s*.18,'#0003');
+  box(x-s*.47,y-s*.47,s*.94,s*.87,s*.18,i===hintAt&&(t/250&1)?'#fff06a':th[2]);
+  if((i+(i/N|0))%2)box(x-s*.47,y-s*.47,s*.94,s*.87,s*.18,'#ffffff55');
+  const arms=[0,1,2,3].filter(d=>P.cur[i]&1<<d);
+  const seg=(d,a,b,width,color)=>{g.strokeStyle=color;g.lineWidth=width*s;g.lineCap='round';g.beginPath();g.moveTo(x+DC[d]*s*a,y+DR[d]*s*a);g.lineTo(x+DC[d]*s*b,y+DR[d]*s*b);g.stroke()};
+  arms.forEach(d=>seg(d,0,.42,.38,INK));
+  arms.forEach(d=>seg(d,0,.42,.3,th[3]));
+  arms.forEach(d=>seg(d,0,.45,.15,'#fff8e6'));
+  if(f>0)arms.forEach(d=>{
+   if(P.from[i]>=0&&near(i,d)===P.from[i])seg(d,.45,.45*(1-Math.min(1,f*2)),.15,'#24b4f2');
+   else if(P.from[i]<0||f>.5)seg(d,0,.45*(P.from[i]<0?f:f*2-1),.15,'#24b4f2');
+  });
+  if(f>=1){g.setLineDash([1,s*.17]);g.lineDashOffset=-t/28;arms.forEach(d=>seg(d,0,.44,.07,'#d9f6ff'));g.setLineDash([])}
+  arms.forEach(d=>{ // boru ağzındaki bilezik
+   const a=s*.11,b=s*.38,cx=x+DC[d]*s*.41,cy=y+DR[d]*s*.41,wd=d%2?a:b,h=d%2?b:a;
+   box(cx-wd/2,cy-h/2,wd,h,s*.04,INK);box(cx-wd/2+2,cy-h/2+2,wd-4,h-4,s*.03,th[3]);
+  });
+  if(i===P.src){ // gülen su damlası deposu
+   circle(x,y,s*.33,'#5fd0ff',true);circle(x-s*.14,y-s*.17,s*.06,'#fff');face(x,y+s*.03,s*.24,true);
+  }
+  const fl=P.flowers.indexOf(i);
+  if(fl>=0){
+   const open=f>=1,bob=Math.sin(t/350+i)*s*.015;
+   if(open){
+    for(let k=0;k<7;k++){const a=k*Math.PI*2/7+t/2500;circle(x+Math.cos(a)*s*.24,y+bob+Math.sin(a)*s*.24,s*.14,th[4],true)}
+    circle(x,y+bob,s*.22,'#ffe14d',true);face(x,y+bob,s*.2,true);
+    if(!P.bloomed.has(i)){P.bloomed.add(i);bloom();for(let k=0;k<16;k++)sp.push({x,y,vx:Math.cos(k)*s*2,vy:Math.sin(k)*s*2,l:1,c:k%2?th[4]:'#ffe14d'})}
+   }else{
+    P.bloomed.delete(i);
+    circle(x-s*.16,y+s*.14,s*.12,'#4cae4f',true);circle(x+s*.16,y+s*.14,s*.12,'#4cae4f',true);
+    circle(x,y+bob,s*.22,'#a8dc6a',true);face(x,y+bob,s*.2,false);
+   }
+  }
+  if(i===P.bad){
+   circle(x,y,s*.34,wet.has(i)?'#ff6b6b':'#fff',true);
+   g.font=`${s*.44}px serif`;g.textAlign='center';g.textBaseline='middle';g.fillStyle=INK;g.fillText(w.bad,x,y);
+  }
+  if(v){ // çevrilen vana kolu
+   const c=v.open?'#38c172':'#ff5a5f';
+   circle(x,y,s*.25,c,true);
+   g.save();g.translate(x,y);if(!v.open)g.rotate(Math.PI/2);
+   box(-s*.07,-s*.3,s*.14,s*.6,s*.07,INK);box(-s*.04,-s*.27,s*.08,s*.54,s*.04,'#fff');g.restore();
+   circle(x,y,s*.07,c,true);
+  }
+ }
+ sp=sp.filter(p=>(p.l-=dt)>0);
+ sp.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;circle(p.x,p.y,s*.07*p.l,p.c)});
+ if(!done&&P.flowers.every(f=>P.fill[f]>=1)){
+  if(P.bad>=0&&wet.has(P.bad))say(`Eyvah! ${w.bad} ıslanıyor, o yolu kapat.`);
+  else win();
+ }
+}
+
+function win(){
+ done=true;
+ const n=moves<=P.par+2?3:moves<=P.par*2?2:1;
+ S.stars+=n;S.level++;save();hud();bloom();
+ [700,900,1200].forEach((f,i)=>tone(f,.1,.5+i*.12,'square',.05));
+ say(`Harika! Çiçekler açtı: +${n} yıldız`);
+ setTimeout(()=>{if(done)quiz()},1500);
+}
+// Sınırsız soru: her seferinde yeni üretilir
+function quiz(){
+ const max=5+Math.min(S.level,20),kind=rnd(S.level>9?3:2);
+ let a=1+rnd(max),b=1+rnd(max),q,ans;
+ if(kind===0){q=`${a} + ${b}`;ans=a+b}
+ else if(kind===1){q=`${a+b} − ${b}`;ans=a}
+ else{a=2+rnd(4);b=2+rnd(8);q=`${a} × ${b}`;ans=a*b}
+ const set=new Set([ans]);while(set.size<3)set.add(Math.max(0,ans+rnd(9)-4));
+ const box=$('quiz').firstChild;
+ box.innerHTML=`<b>Bonus soru: doğru cevaba 1 yıldız</b><h2>${q} = ?</h2><p></p>`;
+ const add=(label,fn)=>{const x=document.createElement('button');x.textContent=label;x.onclick=fn;box.append(x);return x};
+ [...set].sort(()=>Math.random()-.5).forEach(n=>add(n,e=>{
+  if(n===ans){S.stars++;save();bloom();next()}
+  else{e.target.disabled=true;tone(160,.2);box.querySelector('p').textContent='Az kaldı, bir daha dene!'}
+ }));
+ box.append(document.createElement('br'));
+ add('Geç',next).style.fontSize='15px';
+ $('quiz').style.display='grid';
+}
+function next(){
+ for(let k=W.length-1;k>0;k--)if(S.level===W[k].at){S.world=k;save()}
+ newPuzzle();
+}
+$('new').onclick=newPuzzle;
+$('reset').onclick=restart;
+$('mute').onclick=()=>{S.mute=!S.mute;save();hud()};
+$('hint').onclick=()=>{
+ const i=[...P.tree].find(i=>P.valve.has(i)?P.valve.get(i).open!==P.valve.get(i).want:P.cur[i]!==P.sol[i]);
+ if(i===undefined||done)return;
+ hintAt=i;say(P.valve.has(i)?'Sarı karedeki vanaya dokun.':'Sarı karedeki boruyu döndür.');
+};
+newPuzzle();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
